@@ -40,7 +40,7 @@ nth_dict = { 1 : "st",
 localdir = ''
 current_feeds_dir = ''
 permalinks_dir = ''
-date_pat = re.compile('\d\d/\d\d/\d\d')
+date_pat = re.compile(r'\d\d/\d\d/\d\d')
 html_element_pat = re.compile('<.*?>')
 any_entry_added = False
 earliest_entry_added = int(time.time())
@@ -595,8 +595,8 @@ if __name__=='__main__':
             lines = f.readlines()
     else:
         lines = []
-    lines = lines[:672] # Just keep the past four week's worth
+    lines = lines[:8760] # Just keep the past year's worth
     status = len(message.strip()) and '\n                       '.join(message.splitlines()) or "OK"
-    lines.insert(0, "%s %3.0fs %s\n" % (time.strftime('%Y-%m-%d, %H:%M', time.localtime()), time.time() - start_time, status))
+    lines.append("%s %3.0fs %s\n" % (time.strftime('%Y-%m-%d, %H:%M', time.localtime()), time.time() - start_time, status))
     with open(os.path.join(localdir,'stats.txt'), 'w') as f:
         f.writelines(lines)
