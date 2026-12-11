@@ -502,7 +502,9 @@ if __name__=='__main__':
             if type(feed_info) == bytes:
                 continue
             process_feed_start_time = time.time()
+            if debug: print(f"{datetime.now().replace(microsecond=0)} About to call process_feed({feed_info['name']}).", file=old_stdout)
             feed_info = process_feed(feed_info, raw_stream)
+            if debug: print(f"{datetime.now().replace(microsecond=0)} Completed process_feed({feed_info['name']}).", file=old_stdout)
             if time.time() - process_feed_start_time > 20:
                 slow_feeds.add(feed_info['name'])
 
@@ -595,7 +597,7 @@ if __name__=='__main__':
             lines = f.readlines()
     else:
         lines = []
-    lines = lines[:8760] # Just keep the past year's worth
+    lines = lines[-8760:] # Just keep the past year's worth
     status = len(message.strip()) and '\n                       '.join(message.splitlines()) or "OK"
     lines.append("%s %3.0fs %s\n" % (time.strftime('%Y-%m-%d, %H:%M', time.localtime()), time.time() - start_time, status))
     with open(os.path.join(localdir,'stats.txt'), 'w') as f:
