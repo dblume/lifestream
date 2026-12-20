@@ -4,6 +4,7 @@
 import feedparser
 import yaml
 import types
+import sys
 import os
 import time
 import io
@@ -23,9 +24,11 @@ import http.client
 import traceback
 import smtp_creds
 import requests
+from argparse import ArgumentParser
+import logging
 
 __author__ = "David Blume"
-__copyright__ = "Copyright 2008-2022, David Blume"
+__copyright__ = "Copyright 2008-2026, David Blume"
 __license__ = "MIT"
 __version__ = "1.0"
 
@@ -121,7 +124,7 @@ def process_feed(feed_info, raw_stream):
     try:
         r = requests.get(feed_info['feed'].strip('"'), headers=headers)
     except requests.RequestException as e:
-        print(f"Requesting {feed_info['name']} got exception {e}.")
+        logging.error(f"Requesting {feed_info['name']} got exception {e}.")
         return feed_info
     if r.status_code == 304:
         feed_is_modified = False
@@ -129,26 +132,26 @@ def process_feed(feed_info, raw_stream):
         feed_is_modified = True
         if r.status_code != 200 and r.status_code != 307 and r.status_code != 301 and r.status_code != 302:
             if r.status_code == 503:
-                print("%s is temporarily unavailable." % (feed_info['name'],))
+                logging.warning("%s is temporarily unavailable." % (feed_info['name'],))
             elif r.status_code == 400:
-                print("%s says we made a bad request." % (feed_info['name'],))
+                logging.warning("%s says we made a bad request." % (feed_info['name'],))
             elif r.status_code == 403:
-                print("Access to %s was forbidden." % (feed_info['name'],))
+                logging.warning("Access to %s was forbidden." % (feed_info['name'],))
             elif r.status_code == 404:
-                print("%s says the page was not found." % (feed_info['name'],))
+                logging.warning("%s says the page was not found." % (feed_info['name'],))
             elif r.status_code == 408:
-                print("The socket request to %s timed out." % (feed_info['name'],))
+                logging.warning("The socket request to %s timed out." % (feed_info['name'],))
             elif r.status_code == 500:
-                print("%s had an internal server error." % (feed_info['name'],))
+                logging.warning("%s had an internal server error." % (feed_info['name'],))
             elif r.status_code == 502:
-                print("%s reported a bad gateway error." % (feed_info['name'],))
+                logging.warning("%s reported a bad gateway error." % (feed_info['name'],))
             elif r.status_code == 504:
-                print("%s had a slow IP communication between back-end computers." % (feed_info['name'],))
+                logging.warning("%s had a slow IP communication between back-end computers." % (feed_info['name'],))
             else:
-                print("%s returned r.status_code %d." % (feed_info['feed'].strip('"'), r.status_code))
+                logging.warning("%s returned r.status_code %d." % (feed_info['feed'].strip('"'), r.status_code))
         else:
             feed = feedparser.parse(r.text)  # Maybe try r.content for bytes
-            #print(f'{feed_info["name"]} {r.status_code=} {feed.bozo=}')
+            logging.debug(f'{feed_info["name"]} {r.status_code=} {feed.bozo=}')
             # Save this feed to disk
             try:
                 with open(os.path.join(current_feeds_dir, feed_info['name'] + '.pickle'), 'wb') as f:
@@ -156,10 +159,10 @@ def process_feed(feed_info, raw_stream):
             except (pickle.PicklingError, TypeError) as e:
                 if hasattr(feed, 'bozo_exception') and \
                    isinstance(feed.bozo_exception, xml.sax._exceptions.SAXParseException):
-                    print("%s had an unpickleable bozo_exception, %s." % \
+                    logging.error("%s had an unpickleable bozo_exception, %s." % \
                           (feed_info['name'], str(feed.bozo_exception).replace('\n', '')))
                 else:
-                    print("An error occurred while pickling %s: %s." % \
+                    logging.error("An error occurred while pickling %s: %s." % \
                           (feed_info['name'],
                             # str(e.__class__),
                             str(e)))
@@ -229,7 +232,7 @@ def extract_feed_info(feed, feed_name, raw_stream, prev_latest_entry):
 
         if not date_set:
             if feed_name != 'jaiku':
-                print("%s entry had no datestame" % (feed_name,))
+                logging.warning("%s entry had no datestame" % (feed_name,))
             continue
 
         timecode_parsed = calendar.timegm(date_parsed)
@@ -451,20 +454,33 @@ def write_individual_feed_html(localdir, modified_feeds, raw_stream, style_map):
 
 
 if __name__=='__main__':
-    import sys
-
-    debug = False
-
     if 'REQUEST_METHOD' in os.environ:
         print("Content-type: text/plain; charset=utf-8\n\n")
         print("This isn't a webpage.")
         sys.exit(0)
 
+    parser = ArgumentParser(description="Read and process activity feeds.")
+    parser.add_argument('-o', '--outfile')
+    parser.add_argument('-v', '--verbose', action='store_true')
+    args = parser.parse_args()
+
+    if args.outfile is None:
+        handler = logging.StreamHandler(sys.stdout)
+    else:
+        if os.path.exists(args.outfile):
+            outfile_size = os.path.getsize(args.outfile)
+            if outfile_size > 1_000_000:  # Number depends on how you trim the log.
+                # Tool to trim logs: https://gist.github.com/dblume/8ae73f138225426114dbabf04f3fe51d
+                print(f"Warning: {args.outfile} is {outfile_size} bytes. Are you maintaining its size?", file=sys.stderr)
+        handler = logging.FileHandler(args.outfile)
+
+    logging.basicConfig(handlers=(handler,),
+                        format='%(asctime)s %(message)s',
+                        datefmt='%Y-%m-%d, %H:%M',
+                        level=logging.DEBUG if args.verbose else logging.INFO)
+
     start_time = time.time()
     progress_text = []
-    old_stdout = sys.stdout
-    old_stderr = sys.stderr
-    sys.stdout = sys.stderr = io.StringIO()
 
     try:
         localdir = os.path.dirname(sys.argv[0])
@@ -486,12 +502,12 @@ if __name__=='__main__':
         #
         # Read in the entire lifestream archive up to this point.
         #
-        if debug: print("Before reading in the whole stream.", file=old_stdout)
+        logging.debug("Before reading in the whole lifestream.")
         tsv_name = os.path.join(localdir, 'current_lifestream.txt')
         raw_stream = []
         if os.path.exists(tsv_name):
             raw_stream = read_tsv(tsv_name)
-        if debug: print("After reading in the whole stream.", file=old_stdout)
+        logging.debug("After reading in the whole lifestream.")
 
         #
         # Process each feed in feed_infos.
@@ -502,22 +518,22 @@ if __name__=='__main__':
             if type(feed_info) == bytes:
                 continue
             process_feed_start_time = time.time()
-            if debug: print(f"{datetime.now().replace(microsecond=0)} About to call process_feed({feed_info['name']}).", file=old_stdout)
+            logging.debug(f"{datetime.now().replace(microsecond=0)} About to call process_feed({feed_info['name']}).")
             feed_info = process_feed(feed_info, raw_stream)
-            if debug: print(f"{datetime.now().replace(microsecond=0)} Completed process_feed({feed_info['name']}).", file=old_stdout)
+            logging.debug(f"{datetime.now().replace(microsecond=0)} Completed process_feed({feed_info['name']}).")
             if time.time() - process_feed_start_time > 20:
                 slow_feeds.add(feed_info['name'])
 
         progress_text = ["processed feeds"]
         if slow_feeds:
             if len(slow_feeds) == 1:
-                print('%s was slow' % ', '.join(slow_feeds))
+                logging.warning('%s was slow' % ', '.join(slow_feeds))
             else:
                 slow_feed = slow_feeds.pop()
-                print('%s and %s were slow' % (', '.join(slow_feeds), slow_feed))
+                logging.warning('%s and %s were slow' % (', '.join(slow_feeds), slow_feed))
 
         # any_entry_added = True
-        # modified_feeds.add('crunchyroll')
+        # modified_feeds.add('overcast')
 
         #
         # If any work was done, then write files.
@@ -578,27 +594,13 @@ if __name__=='__main__':
 
     except Exception as e:
         exceptional_text = "An exception occurred: " + str(e.__class__) + " " + str(e)
-        print(exceptional_text, ' '.join(progress_text))
+        logging.error(exceptional_text, ' '.join(progress_text))
         traceback.print_exc(file=sys.stdout)
         try:
             send_email('Exception thrown in %s' % (os.path.basename(__file__),),
                        exceptional_text + "\n" + traceback.format_exc(),
                        ('david.blume@gmail.com',))
         except Exception as e:
-            print("Could not send email to notify you of the exception. :(")
+            logging.error("Could not send email to notify you of the exception. :(")
 
-    message = sys.stdout.getvalue()
-    sys.stdout = old_stdout
-    sys.stderr = old_stderr
-
-    # Finally, let's save this to a statistics page
-    if os.path.exists(os.path.join(localdir,'stats.txt')):
-        with open(os.path.join(localdir,'stats.txt')) as f:
-            lines = f.readlines()
-    else:
-        lines = []
-    lines = lines[-8760:] # Just keep the past year's worth
-    status = len(message.strip()) and '\n                       '.join(message.splitlines()) or "OK"
-    lines.append("%s %3.0fs %s\n" % (time.strftime('%Y-%m-%d, %H:%M', time.localtime()), time.time() - start_time, status))
-    with open(os.path.join(localdir,'stats.txt'), 'w') as f:
-        f.writelines(lines)
+    logging.info(f"{(time.time() - start_time):1.0f}s Done")
